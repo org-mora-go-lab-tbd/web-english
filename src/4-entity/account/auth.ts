@@ -9,7 +9,11 @@ import { checkRateLimit, findUserByEmail, findUserById, upsertKakaoUser, verifyP
 
 // A fixed valid hash keeps unknown-email and bad-password paths similar in cost.
 const dummyHash = argon2.hash("not-a-real-account-password", { type: argon2.argon2id });
-export const kakaoEnabled = Boolean(process.env.AUTH_KAKAO_ID && process.env.AUTH_KAKAO_SECRET);
+const broker = process.env.API_AUTH_URL
+  ? new URL("/api/broker/web-english/", process.env.API_AUTH_URL)
+  : null;
+const kakaoClientSecret = process.env.API_AUTH_SECRET;
+export const kakaoEnabled = Boolean(broker && kakaoClientSecret);
 
 function hasLocalHttpAuthUrl() {
   if (!process.env.AUTH_URL) return false;
@@ -48,10 +52,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (!valid || !user || user.kakaoId || user.status !== "active") return null;
       return { id: user.id, email: user.email, name: user.displayName, role: user.role, sessionVersion: user.sessionVersion };
     },
-  }), ...(kakaoEnabled ? [Kakao({
-    clientId: process.env.AUTH_KAKAO_ID!,
-    clientSecret: process.env.AUTH_KAKAO_SECRET!,
-    authorization: { url: "https://kauth.kakao.com/oauth/authorize", params: { scope: "profile_nickname,profile_image" } },
+  }), ...(broker && kakaoClientSecret ? [Kakao({
+    clientId: "web-english",
+    clientSecret: kakaoClientSecret,
+    issuer: broker.origin,
+    token: new URL("token", broker).href,
+    userinfo: new URL("userinfo", broker).href,
+    checks: ["state"],
+    authorization: { url: new URL("authorize", broker).href, params: { scope: "profile_nickname,profile_image" } },
     profile(profile) {
       const kakao = profile as { id: number | string; kakao_account?: { profile?: { nickname?: string; profile_image_url?: string; thumbnail_image_url?: string } }; properties?: { nickname?: string; profile_image?: string; thumbnail_image?: string } };
       return { id: String(kakao.id), name: kakao.kakao_account?.profile?.nickname ?? kakao.properties?.nickname ?? "카카오 사용자", image: kakao.kakao_account?.profile?.profile_image_url ?? kakao.kakao_account?.profile?.thumbnail_image_url ?? kakao.properties?.profile_image ?? kakao.properties?.thumbnail_image };
